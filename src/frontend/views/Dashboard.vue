@@ -148,10 +148,10 @@
         class="stat-item stat-action-item"
         @click="financeModalOpen = true"
       >
-        <div class="stat-label">{{ trans.remainingValue }}</div>
+        <div class="stat-label">{{ trans.monthlyAverageCost }}</div>
         <div class="stat-main-value stat-main-value-sm">
-          {{ formattedRemainingValue.symbol }}{{ formattedRemainingValue.value }}
-          <span class="finance-currency-code">{{ formattedRemainingValue.currency }}</span>
+          {{ formattedMonthlyAverageCost.symbol }}{{ formattedMonthlyAverageCost.value }}
+          <span class="finance-currency-code">{{ formattedMonthlyAverageCost.currency }}</span>
         </div>
       </div>
     </div>
@@ -427,6 +427,7 @@ const sysConfig = ref({
   }
 })
 const regionStats = ref({})
+const groupStats = ref({})
 const currentView = ref('bar')
 const currentFilter = ref('all')
 const filterWrap = ref(null)
@@ -523,33 +524,24 @@ const loadFinanceRates = async () => {
 }
 
 const filterOptions = computed(() => {
-  const normalizedStats = {}
-  for (const code in regionStats.value) {
-    const lower = code.toLowerCase()
-    if (lower === 'xx') continue
-    normalizedStats[lower] = regionStats.value[code]
-  }
-  const sortedRegionStats = Object.fromEntries(
-    Object.entries(normalizedStats).sort(([codeA, countA], [codeB, countB]) => {
+  const sortedGroupStats = Object.fromEntries(
+    Object.entries(groupStats.value).sort(([nameA, countA], [nameB, countB]) => {
       if (countB !== countA) return countB - countA
-      return codeA.localeCompare(codeB)
+      return nameA.localeCompare(nameB)
     })
   )
-  const opts = { ...sortedRegionStats }
-  if (unknownStats.value > 0) opts.unknown = unknownStats.value
-  return opts
+  return { ...sortedGroupStats }
 })
 
 const getFilterLabel = (code) => {
-  if (code === 'unknown') return '?'
-  return code.toUpperCase()
+  return code
 }
 
-const filterOptionEntries = computed(() => Object.entries(filterOptions.value).map(([code, count]) => ({
-  code,
+const filterOptionEntries = computed(() => Object.entries(filterOptions.value).map(([name, count]) => ({
+  code: name.toLowerCase(),
   count,
-  label: getFilterLabel(code),
-  flagCode: code !== 'all' && code !== 'unknown' ? getFlagRegionCode(code) : ''
+  label: name,
+  flagCode: ''
 })))
 
 const filterMoreLabel = computed(() => trans.value.filterMore)
@@ -644,8 +636,7 @@ watch(filterMoreLabel, scheduleFilterMeasurement, { flush: 'post' })
 
 const filteredServers = computed(() => {
   if (currentFilter.value === 'all') return servers.value
-  if (currentFilter.value === 'unknown') return servers.value.filter(s => !s.region)
-  return servers.value.filter(s => (s.region || 'xx').toLowerCase() === currentFilter.value)
+  return servers.value.filter(s => (s.server_group || 'Default').toLowerCase() === currentFilter.value)
 })
 
 const groupedServers = computed(() => {
@@ -921,6 +912,7 @@ const recomputeStats = (currentTs = Date.now()) => {
   let online = 0
   let speedIn = 0, speedOut = 0, netRx = 0, netTx = 0
   const regionCounts = {}
+  const groupCounts = {}
   let unknownCount = 0
   for (const s of list) {
     const ts = new Date(s.last_updated || 0).getTime()
@@ -938,6 +930,8 @@ const recomputeStats = (currentTs = Date.now()) => {
     } else {
       unknownCount++
     }
+    const groupName = String(s.server_group || 'Default').trim() || 'Default'
+    groupCounts[groupName] = (groupCounts[groupName] || 0) + 1
   }
   stats.value = {
     total: list.length,
@@ -949,6 +943,7 @@ const recomputeStats = (currentTs = Date.now()) => {
     globalSpeedOut: speedOut
   }
   regionStats.value = regionCounts
+  groupStats.value = groupCounts
   unknownStats.value = unknownCount
 }
 

@@ -968,6 +968,37 @@ async function withSmtpRetry(task, retries = NOTIFICATION_MAX_RETRIES) {
   throw lastError || new Error('Max retries exceeded');
 }
 
+function escapeHtml(value) {
+  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// 美化版 HTML 邮件（2026-12-08 Dario 令）：卡片式，按事件配色，纯文本版保留兜底。
+function buildNotificationEmailHtml(context, text) {
+  const event = String(context.event || '通知');
+  let accent = '#2563eb';
+  if (/离线|告警|失败|异常/.test(event)) accent = '#dc2626';
+  else if (/恢复|测试|成功/.test(event)) accent = '#16a34a';
+  else if (/到期|提醒/.test(event)) accent = '#d97706';
+  const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean)
+    .filter(l => !l.includes('【CF Server Monitor】') && l !== String(context.time || '').trim());
+  const body = lines.map(l => `<p style="margin:0 0 8px;font-size:15px;line-height:1.7;color:#1f2937;">${escapeHtml(l)}</p>`).join('');
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px 12px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;">
+<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.08);">
+<div style="background:${accent};padding:20px 24px;">
+<div style="font-size:13px;color:rgba(255,255,255,.85);letter-spacing:1px;">CF SERVER MONITOR</div>
+<div style="font-size:22px;font-weight:700;color:#ffffff;margin-top:4px;">${escapeHtml(context.emoji || '')} ${escapeHtml(event)}</div>
+</div>
+<div style="padding:22px 24px 8px;">${body}</div>
+<div style="padding:14px 24px 22px;border-top:1px solid #e5e7eb;margin-top:10px;">
+<span style="font-size:13px;color:#6b7280;">${escapeHtml(context.time || '')}</span>
+<a href="https://itz.loc.cc" style="float:right;font-size:13px;color:${accent};text-decoration:none;font-weight:600;">打开探针面板 →</a>
+</div>
+</div>
+<p style="text-align:center;font-size:12px;color:#9ca3af;margin:16px 0 0;">由 Cloudflare Server Monitor 自动发送</p>
+</body></html>`;
+}
+
 async function sendSmtpNotification(settings, context, formattedMsg) {
   let config;
   try {
@@ -977,7 +1008,7 @@ async function sendSmtpNotification(settings, context, formattedMsg) {
   }
   try {
     // 动态导入：cloudflare-smtp 依赖 cloudflare:sockets，仅在运行时（Workers）加载
-    const { sendMail } = await import('cloudflare-smtp');
+    const { sendMail } = await import('./smtpMail.js');
     const subject = `${context.emoji || ''} ${context.event || getNotificationMessages(settings).events.notification}`.trim();
     const text = String(formattedMsg || '').replace(/\*/g, '');
     await withSmtpRetry(() => sendMail(
@@ -990,7 +1021,7 @@ async function sendSmtpNotification(settings, context, formattedMsg) {
         to: config.to,
         secureTransport: config.secureTransport
       },
-      { subject, text }
+      { subject, text, html: buildNotificationEmailHtml(context, text) }
     ));
     return;
   } catch (e) {
